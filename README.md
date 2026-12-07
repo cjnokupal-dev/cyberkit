@@ -35,6 +35,26 @@ that runs a GGUF model **on the device CPU** and drives the toolkit for you.
 
 ## Quick start
 
+### On a phone (Termux)
+
+```bash
+pkg install python git llama-cpp
+git clone https://github.com/cjnokupal-dev/cyberkit.git ~/cyberkit
+cd ~/cyberkit && bash scripts/install_termux.sh
+```
+
+Or grab the self-contained build — toolkit + AI models in one file:
+
+```bash
+pkg install python llama-cpp
+wget https://github.com/cjnokupal-dev/cyberkit/releases/download/v3.7/cyberkit-standalone.pyz
+python3 cyberkit-standalone.pyz
+```
+
+Full instructions: [docs/INSTALL.md](docs/INSTALL.md)
+
+### On any machine
+
 ```bash
 git clone https://github.com/cjnokupal-dev/cyberkit.git
 cd cyberkit
@@ -45,19 +65,13 @@ python3 cyberkit.py portscan host=10.0.0.1 ports=1-1024
 python3 cyberkit.py                 # launch the TUI
 ```
 
-Or grab the self-contained build — toolkit + AI models in one file:
-
-```bash
-wget https://github.com/cjnokupal-dev/cyberkit/releases/download/v3.7/cyberkit-standalone.pyz
-python3 cyberkit-standalone.pyz
-```
-
 ### UI keys
 
 | Key | Action |
 |---|---|
 | `^A` | coder135 assistant console |
 | `^B` / `^N` / `F3` | previous / next tab |
+| `^P` | numbered tab picker (touch friendly) |
 | `F1` / `^G` | module dossier |
 | `F2` / `^F` | find module |
 | `ENTER` | run the selected module |
@@ -161,10 +175,52 @@ python3 cyberkit.py omni action=train     # ChatML dataset + Axolotl config
 | **BT** | 4 | `btrecon` `btconnect` `btspam` `btpower` |
 | **IOT** | 2 | `tvscan` `tvctl` |
 | **FLIP** | 8 | `flipper` `ir` `subghz` `rfid` `nfc` `ibutton` `badusb` `gpio` |
+| **CTRL** | 2 | `ctrl` `captive` |
 | **LAB** | 3 | `scriptscan` `combo` `phonelab` |
 
 Full per-module documentation lives in the file itself:
 `python3 cyberkit.py help <module>`, or press `F1` in the UI.
+
+---
+
+## CTRL — control the devices on your own network
+
+The CTRL tab manages the network **you already run**: who is on it, and how
+much of it each device gets.
+
+```bash
+python3 cyberkit.py ctrl action=status                    # live device roster
+python3 cyberkit.py ctrl action=watch seconds=60          # report devices as they join
+python3 cyberkit.py ctrl action=block mac=aa:bb:cc:dd:ee:ff   # cut a device off
+python3 cyberkit.py ctrl action=isolate mac=aa:bb:cc:dd:ee:ff # LAN isolation
+python3 cyberkit.py ctrl action=quota mac=aa:bb:cc:dd:ee:ff kbps=512
+python3 cyberkit.py ctrl action=kick host=galaxy-s21
+python3 cyberkit.py ctrl action=rules                     # current policy
+```
+
+Enforcement happens at the router: a dedicated `iptables` chain on the AP
+interface. A blocked device keeps its Wi-Fi association and goes dark; an
+isolated device keeps its gateway and internet but cannot reach anything else
+on the LAN.
+
+cyberkit never installs anything on a client, reads a client's storage or
+sends commands to it — this is network-layer policy, the same thing a router's
+parental controls do. See [docs/CTRL.md](docs/CTRL.md).
+
+---
+
+## Touch
+
+The console is built for a phone screen:
+
+* **tap the tab bar** to switch tabs — the bar scrolls so the active tab is
+  always visible and tappable
+* **tap a module** in the list to select it
+* **tap an input row** to focus that field
+* **`^P`** opens a numbered tab picker — tap or press a number 1-15
+
+Termux forwards taps as mouse events, which cyberkit translates. The numbered
+picker works even where the terminal does not forward touch.
 
 ---
 
@@ -208,12 +264,13 @@ Also offline-only: `combo` (parse/dedupe email:password lists),
 ```
 cyberkit.py            the entire toolkit
 ir/                    Flipper .ir databases (tv, audio, projector, ac)
-docs/                  module reference and guides
-scripts/               helper scripts
+docs/                  install guide, module reference, AI and UI guides
+scripts/               installer, standalone builder, doc generator
 tests/                 smoke tests (stdlib unittest)
 .github/workflows/     CI
 ```
 
+See [docs/INSTALL.md](docs/INSTALL.md) to install it on another phone.
 ---
 
 ## Development

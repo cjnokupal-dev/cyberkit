@@ -3,6 +3,27 @@
 All notable changes to cyberkit. The toolkit is a single file; versions are
 tracked here.
 
+## v3.8 — CTRL tab and touch controls
+
+* **CTRL tab** (2 modules): `ctrl` gives network access control over the
+  devices on your own access point — a live roster merged from the ARP table,
+  the neighbour table and the DHCP leases, plus `block`, `allow`, `isolate`,
+  `quota`, `kick`, `rules` and `flush`, enforced through a dedicated
+  `CYBERKIT_CTRL` iptables chain. `captive` shows the devices that joined the
+  captive portal and their policy state. Rules persist in
+  `~/.cyberkit/acl.json`.
+* **Touch support**: taps on the tab bar switch tabs, taps in the module list
+  select a module, taps on an input row focus that field. The tab bar now
+  scrolls so the active tab is always visible. `^P` opens a numbered tab
+  picker for terminals that do not forward taps.
+* **Fixes**: `su` resets `HOME` to `/`, which moved the state files (ACL,
+  omni database, model cache) out of the user's home — the home directory is
+  now carried through the elevation in `CYBERKIT_HOME`. Root-elevated writes
+  hand ownership back to the calling user so the unprivileged process can
+  still update the policy file.
+* The bandwidth quota falls back to `iptables hashlimit` when the kernel does
+  not expose the `tc` filter classes Android needs.
+
 ## v3.7 — self-contained builds, operator loop, ops console
 
 * **Bundle**: `python3 cyberkit.py bundle` builds a one-file zipapp carrying the

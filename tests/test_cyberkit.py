@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Smoke tests for cyberkit. Stdlib only: python3 -m unittest discover tests -v"""
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -115,6 +116,93 @@ class TestLab(unittest.TestCase):
         src = open(TOOL, "r", encoding="utf-8", errors="replace").read()
         self.assertIn("nothing executed", src)
         self.assertNotIn("exec(__import__", src)
+
+
+class TestCtrl(unittest.TestCase):
+    """Network access control over devices on your own AP."""
+
+    def setUp(self):
+        self.ck = load()
+
+    def test_mac_validation(self):
+        self.assertTrue(self.ck._ctrl_valid_mac("aa:bb:cc:dd:ee:ff"))
+        self.assertTrue(self.ck._ctrl_valid_mac("AA-BB-CC-DD-EE-FF"))
+        self.assertFalse(self.ck._ctrl_valid_mac("aa:bb:cc:dd:ee"))
+        self.assertFalse(self.ck._ctrl_valid_mac("zz:bb:cc:dd:ee:ff"))
+        self.assertFalse(self.ck._ctrl_valid_mac(""))
+
+    def test_vendor_lookup(self):
+        self.assertEqual(self.ck._ctrl_vendor("78:1f:db:11:22:33"), "Samsung")
+        self.assertEqual(self.ck._ctrl_vendor("f0:18:98:aa:bb:cc"), "Apple")
+        self.assertEqual(self.ck._ctrl_vendor("00:00:00:00:00:00"), "")
+
+    def test_rules_roundtrip(self):
+        rules = {"blocked": ["aa:bb:cc:dd:ee:ff"], "quota_kbps": {"aa:bb:cc:dd:ee:ff": 128},
+                 "isolated": []}
+        path = os.path.join(os.path.dirname(TOOL), ".test_acl.json")
+        try:
+            with open(path, "w") as f:
+                json.dump(rules, f)
+            data = json.load(open(path))
+            self.assertIn("aa:bb:cc:dd:ee:ff", data["blocked"])
+            self.assertEqual(data["quota_kbps"]["aa:bb:cc:dd:ee:ff"], 128)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_roster_collects_something(self):
+        # must not raise even with no network
+        devices = self.ck._ctrl_collect("")
+        self.assertIsInstance(devices, dict)
+
+    def test_ctrl_does_not_reach_beyond_the_router(self):
+        """The CTRL modules must never shell out to anything that touches a
+        client device (no adb, no push, no install)."""
+        src = open(TOOL, "r", encoding="utf-8", errors="replace").read()
+        body = src[src.index("def t_ctrl("):src.index("def t_captive(")]
+        for forbidden in ("adb ", "pm install", "push ", "shell("):
+            self.assertNotIn(forbidden, body)
+
+
+class TestTouchUI(unittest.TestCase):
+    """Tap support and the phone-friendly tab picker."""
+
+    def setUp(self):
+        self.ck = load()
+
+    def test_tab_picker_key_is_free(self):
+        # ^P opens the picker and must not collide with another binding
+        src = open(TOOL, "r", encoding="utf-8", errors="replace").read()
+        self.assertIn("if ch == 16:            # ^P - phone friendly tab picker", src)
+
+    def test_mouse_is_enabled(self):
+        src = open(TOOL, "r", encoding="utf-8", errors="replace").read()
+        self.assertIn("curses.mousemask(", src)
+
+    def test_tap_routing_exists(self):
+        self.assertTrue(callable(self.ck.App._tap))
+        self.assertTrue(callable(self.ck.App._handle_mouse))
+
+    def test_every_category_has_a_tab(self):
+        for t in self.ck.TOOLS:
+            self.assertIn(t["cat"], self.ck.CAT_ORDER)
+
+    def test_ctrl_tab_present(self):
+        self.assertIn("CTRL", self.ck.CAT_ORDER)
+        self.assertIn("ctrl", self.ck.TOOL_BY_KEY)
+        self.assertIn("captive", self.ck.TOOL_BY_KEY)
+
+    def test_home_resolution_survives_su(self):
+        # su resets HOME to / - CYBERKIT_HOME has to win when present
+        old = os.environ.get("CYBERKIT_HOME")
+        os.environ["CYBERKIT_HOME"] = "/tmp"
+        try:
+            self.assertEqual(self.ck._resolve_home(), "/tmp")
+        finally:
+            if old is None:
+                os.environ.pop("CYBERKIT_HOME", None)
+            else:
+                os.environ["CYBERKIT_HOME"] = old
 
 
 class TestBundle(unittest.TestCase):

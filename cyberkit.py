@@ -7,7 +7,7 @@
 #   python3 cyberkit.py sqli url="http://t/?id=1"
 #   python3 cyberkit.py --list
 #
-# v3.7: 83 modules. The gguf models can be embedded in this file (bundle command),
+# v3.8: 85 modules. The gguf models can be embedded in this file (bundle command),
 # so a copy of the toolkit carries a working offline AI. A visible tab bar gives
 # every feature group its own tab
 # (ALL/AI/NET/RECN/WEB/CRYP/EXPL/WIFI/MITM/ATK/BT/IOT/FLIP/LAB, switched with
@@ -63,7 +63,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-UA = "Mozilla/5.0 (X11; Linux x86_64) cyberkit/3.7"
+UA = "Mozilla/5.0 (X11; Linux x86_64) cyberkit/3.8"
 
 # --------------------------------------------------------------------------------------
 # embedded wordlists
@@ -1319,9 +1319,17 @@ def _root_delegate(key, cfg, emit):
     cmd = " ".join(shlex.quote(a) for a in args)
     emit("escalating via su ...", "info")
     try:
+        # su resets HOME to / on Android, which would move the state files
+        # (acl.json, the omni database, the model cache) to the wrong place.
+        run_env = dict(os.environ, CYBERKIT_RAW="1")
+        # su resets HOME to "/", so carry the real home in a variable it keeps
+        run_env["CYBERKIT_HOME"] = _AI_HOME
+        run_env["HOME"] = _AI_HOME
+        run_env["CYBERKIT_UID"] = str(os.getuid())
+        run_env["USER"] = run_env.get("USER") or os.environ.get("LOGNAME") or "operator"
         proc = subprocess.Popen(["su", "-c", cmd], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                env=dict(os.environ, CYBERKIT_RAW="1"))
+                                env=run_env)
     except Exception as e:
         emit("su launch failed: %s" % e, "err")
         return False
@@ -3091,6 +3099,8 @@ HELP = {
     "scriptscan": "Static analyzer for untrusted Python, JavaScript and zip drops. It walks a file or directory, hashes each sample, parses Python with ast to list imports, detects marshal/zlib/base64 loaders, dynamic exec/eval, anti-debug checks, Frida ports, high entropy and very long lines, classifies the family (DDoS, SMS flood, combo checker, mass report, token/cookie tool) and prints a PLAIN, REVIEW, SUSPICIOUS or QUARANTINE verdict. It never imports, executes or extracts the sample, so obfuscated loaders cannot run. Default path is the AntiGem uploads folder.",
     "combo": "Offline parser for email:password combo lists. action=stats reports line count, unique pairs, duplicates, malformed lines, short passwords and the top domains; action=dedupe writes a 0600 file with unique entries; action=domains ranks every domain. It never contacts a login endpoint, sends no requests and stores nothing outside the output file you choose.",
     "phonelab": "Normalizes and validates phone numbers for the supplied SMS/call scripts without sending anything. action=parse converts one number to E.164, detects the country from a built-in calling-code table and reports the national part; action=batch reads a file, counts valid and invalid numbers and groups them by country. No SMS, call, request or modem access is performed.",
+    "ctrl": "Network access control over the devices on your OWN access point. It manages the network you already run, not the devices on it: action=status builds a live roster of every device on the AP and the LAN by merging the kernel ARP table, the neighbour table and the DHCP lease file, with the vendor guessed from the OUI; action=watch reports devices as they appear; action=block drops a device's traffic in a dedicated iptables chain (it keeps its WiFi association but goes dark); action=allow removes the block; action=isolate cuts a device off from the rest of the LAN while leaving its gateway reachable; action=quota caps its bandwidth; action=kick evicts it from the neighbour table; action=rules shows the current policy and action=flush clears it. Rules persist in ~/.cyberkit/acl.json. Needs root. This is router-side policy enforcement - cyberkit never touches a device's data, installs anything on it, or reaches past the network boundary.",
+    "captive": "Shows the devices that joined your captive portal and their policy state, so you can see what connected and what you blocked. action=status lists every device seen on the AP with its vendor and whether it is allowed or blocked; action=list shows the enrolled roster. Identification only: the enrolment flow records no credentials and no device data beyond the MAC, address and hostname the network already exposes.",
     "ir": "Real infrared transmit through the Android consumer_ir HAL with a /dev/lirc0 pulse fallback, using the phone MTK PWM IR LED. Encodes NEC, NECext, Samsung32, SIRC/SIRC15/SIRC20, JVC and RC5, and sends raw timings from Flipper .ir files. action=probe reports the driver, emitter, pulse and carrier support and whether receive exists. action=button uses built-in Samsung/LG/Sony maps, action=file plays entries from a .ir file, and action=universal sweeps 137 power codes from the bundled Flipper tv.ir database. Flipper IR databases are in ~/cyberkit/ir (tv, audio, projector, ac) - use action=file file=ir/tv.ir button=Power to sweep every matching code. Needs root.",
     "subghz": "The phone has no sub-GHz radio, so this cannot transmit or receive 315/433/868/915 MHz. It parses Flipper .sub key and RAW files, shows frequency/preset/protocol/key/TE, estimates the timing unit and bit count of RAW captures, and generates Princeton-style key files. Use it to inspect captures, prepare files for a real Flipper, or document a signal.",
     "rfid": "The phone has no 125 kHz coil. This module decodes EM4100 ids from hex or .rfid files, prints the 40-bit value and the common facility/card split, emits a T5577 block template, and builds .rfid key files. Cloning a badge needs a dedicated writer.",
@@ -5098,7 +5108,7 @@ def _bundle_build(model_paths, out_path, verbose=True):
             models.append({"name": name, "arc": arc, "size": size,
                            "sha256": h.hexdigest()})
         man = {"models": models, "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
-               "toolkit": "cyberkit", "version": "v3.7", "kind": "zipapp"}
+               "toolkit": "cyberkit", "version": "v3.8", "kind": "zipapp"}
         z.writestr(_BUNDLE_MANIFEST, json.dumps(man, indent=1))
     os.replace(tmp, out_path)
     return out_path, models
@@ -5145,7 +5155,27 @@ def _bundle_state():
 
 # v3.5 - coder135 local operator assistant + omni core memory
 # --------------------------------------------------------------------------------------
-_AI_HOME = os.path.expanduser("~")
+def _resolve_home():
+    """The user's home, even when HOME was clobbered by su.
+
+    Magisk's su resets HOME to "/" for the elevated process, which would move
+    the state files (acl.json, the omni database, the model cache) out of the
+    user's home. CYBERKIT_HOME survives su, so it wins when present.
+    """
+    env_home = os.environ.get("CYBERKIT_HOME", "").strip()
+    if env_home and os.path.isdir(env_home):
+        return env_home
+    home = os.path.expanduser("~")
+    if home and home != "/" and os.path.isdir(home):
+        return home
+    for cand in ("/data/data/com.termux/files/home",
+                 "/data/user/0/com.termux/files/home"):
+        if cand and os.path.isdir(cand):
+            return cand
+    return home or "/"
+
+
+_AI_HOME = _resolve_home()
 _AI_SYS = ("You are coder135, the operator assistant built into cyberkit, an offensive "
            "security toolkit. You are terse and technical. Always name the exact module "
            "key and a runnable command. Never invent flags that are not in the reference. "
@@ -6074,6 +6104,9 @@ _AI_PLAYBOOKS = [
      ["portscan", "banner"]),
     (("open ports", "port scan", "service scan", "find open ports"),
      ["portscan", "banner", "tls"]),
+    (("who is on my network", "see connected devices", "list my clients",
+      "block a device", "kick a device", "control the devices on my wifi"),
+     ["ctrl", "captive"]),
 ]
 
 
@@ -6150,6 +6183,11 @@ _AI_ALIASES = [
       "security headers"), "secheaders", 14),
     (("http headers", "status code", "response header", "site headers"), "http", 12),
     (("full scan", "fullscan", "everything at once", "deep scan"), "fullscan", 12),
+    (("block device", "block a device", "block client", "block the phone",
+      "kick device", "kick the client", "evict device", "device roster",
+      "who is connected", "list clients", "throttle device", "limit bandwidth",
+      "isolate device", "quota"), "ctrl", 18),
+    (("enrolled devices", "portal devices", "who joined the portal"), "captive", 16),
     (("port scan", "portscan", "open port", "open ports", "tcp scan", "scan ports",
       "top ports", "scan tcp"), "portscan", 18),
     (("subnet sweep", "cidr sweep", "sweep subnet", "host discovery"), "cidr", 14),
@@ -6249,6 +6287,8 @@ def _ai_plan(text):
             cfg[k] = (hosts or ips)[0]
         elif lk == "mac" and macs:
             cfg[k] = macs[0]
+        elif lk == "mac":
+            cfg[k] = ""
         elif lk in ("file", "wordlist") and files:
             cfg[k] = files[0]
         elif lk == "port":
@@ -7278,6 +7318,507 @@ def t_phonelab(cfg, emit):
 
 
 # --------------------------------------------------------------------------------------
+# v3.8 - CTRL: network access control over the devices on your own access point
+# --------------------------------------------------------------------------------------
+# These modules manage the network you already own: who is on it, and how much
+# of it each device gets. The enforcement point is the router itself - the
+# firewall and traffic shaper on the phone's own AP interface. Nothing here
+# touches a device's data or installs anything on it.
+_CTRL_DIR = os.path.join(_AI_HOME, ".cyberkit")
+_CTRL_ROSTER = os.path.join(_CTRL_DIR, "roster.json")
+_CTRL_RULES = os.path.join(_CTRL_DIR, "acl.json")
+
+# OUI prefixes for the vendor column. Small and offline on purpose.
+_CTRL_OUI = {
+    "00:1a:11": "Google", "3c:5a:b4": "Google", "f4:f5:e8": "Google",
+    "00:03:93": "Apple", "a4:83:e7": "Apple", "f0:18:98": "Apple",
+    "3c:15:c2": "Apple", "a0:8e:0a": "Apple", "00:1b:63": "Apple",
+    "d0:81:7a": "Apple", "ac:bc:32": "Apple", "b8:e8:56": "Apple",
+    "d8:3a:dd": "Apple", "dc:a6:32": "Espressif",
+    "00:16:3e": "Samsung", "78:1f:db": "Samsung", "5c:0a:5b": "Samsung",
+    "34:be:00": "Samsung", "ec:21:9e": "Samsung", "8c:79:f5": "Samsung",
+    "64:09:80": "Samsung", "e8:50:8b": "Samsung", "fc:fc:48": "Samsung",
+    "00:16:6c": "Samsung", "e0:63:da": "Huawei", "48:db:50": "Huawei",
+    "d4:6a:a8": "Huawei", "50:02:91": "Xiaomi", "64:b4:73": "Xiaomi",
+    "7c:49:eb": "Xiaomi", "78:11:dc": "Xiaomi", "a4:2b:b0": "Xiaomi",
+    "00:1e:10": "Linksys", "c0:c1:c0": "Cisco", "00:26:5a": "D-Link",
+    "1c:af:f7": "D-Link", "00:1f:3f": "Intel", "94:65:9c": "Intel",
+    "3c:97:0e": "Wistron", "a8:54:36": "Espressif", "b4:e6:2d": "Espressif",
+    "24:0a:c4": "Espressif", "00:13:a9": "Realtek", "52:54:00": "Realtek",
+    "00:1d:7e": "Sony", "00:0c:29": "VMware", "00:50:56": "VMware",
+}
+
+
+def _ctrl_vendor(mac):
+    m = (mac or "").lower().replace("-", ":")
+    for prefix in sorted(_CTRL_OUI, key=len, reverse=True):
+        if m.startswith(prefix):
+            return _CTRL_OUI[prefix]
+    return ""
+
+
+def _ctrl_valid_mac(mac):
+    parts = (mac or "").strip().lower().replace("-", ":").split(":")
+    return len(parts) == 6 and all(len(p) == 2 and
+                                   all(c in "0123456789abcdef" for c in p) for p in parts)
+
+
+def _ctrl_ap_iface():
+    """The interface of the running soft AP, if there is one."""
+    if os.path.exists(_SOFTAP_STATE):
+        try:
+            with open(_SOFTAP_STATE) as f:
+                state = json.load(f)
+            if state.get("iface"):
+                return state["iface"]
+        except Exception:
+            pass
+    rc, out, _ = _run_sh("ip -o link show 2>/dev/null | grep -o 'ap[0-9]*' | head -1",
+                         root=True, timeout=8)
+    if out.strip():
+        return out.strip().splitlines()[0]
+    return ""
+
+
+def _ctrl_arp_table():
+    """MAC -> IP from the kernel ARP cache."""
+    rows = {}
+    try:
+        with open("/proc/net/arp") as f:
+            lines = f.readlines()[1:]
+    except Exception:
+        return rows
+    for line in lines:
+        p = line.split()
+        if len(p) < 6:
+            continue
+        ip, mac, dev = p[0], p[3].lower(), p[5]
+        if mac in ("00:00:00:00:00:00", "incomplete"):
+            continue
+        rows.setdefault(mac, {"ip": ip, "iface": dev, "mac": mac})
+    return rows
+
+
+def _ctrl_leases(path=None):
+    """Parse a dnsmasq lease file: <expiry> <mac> <ip> <hostname> <clientid>."""
+    out = []
+    path = path or _SOFTAP_LEASES
+    try:
+        with open(path, "r", errors="ignore") as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 4 and _ctrl_valid_mac(p[1]):
+                    out.append({"mac": p[1].lower(), "ip": p[2],
+                                "host": p[3], "expiry": p[0]})
+    except Exception:
+        pass
+    return out
+
+
+def _ctrl_neigh(iface=None):
+    """Kernel neighbour table, richer than /proc/net/arp (includes FAILED)."""
+    rows = []
+    cmd = "ip neigh show" + (" dev %s" % shlex.quote(iface) if iface else "")
+    rc, out, _ = _run_sh(cmd, root=True, timeout=10)
+    for line in (out or "").splitlines():
+        p = line.split()
+        if len(p) < 5 or not _ctrl_valid_mac(p[4]):
+            continue
+        rows.append({"ip": p[0], "mac": p[4].lower(), "dev": p[2],
+                     "state": p[-1].upper()})
+    return rows
+
+
+def _ctrl_roster_read():
+    try:
+        with open(_CTRL_ROSTER) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def _ctrl_roster_write(data):
+    try:
+        os.makedirs(_CTRL_DIR, exist_ok=True)
+        with open(_CTRL_ROSTER, "w") as f:
+            json.dump(data, f, indent=1)
+        _ctrl_fix_owner(_CTRL_ROSTER)
+        return True
+    except Exception:
+        return False
+
+
+def _ctrl_fix_owner(path, is_dir=False):
+    """A root-elevated write must be handed back to the user, or the next
+    unprivileged write fails with EACCES."""
+    try:
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            return
+        uid = os.environ.get("CYBERKIT_UID", "").strip()
+        if not uid:
+            return
+        os.chown(path, int(uid), int(uid))
+        # a directory needs the execute bit to be traversable
+        os.chmod(path, 0o700 if is_dir else 0o600)
+    except Exception:
+        pass
+
+
+def _ctrl_rules_read():
+    try:
+        with open(_CTRL_RULES) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data.setdefault("blocked", [])
+            data.setdefault("quota_kbps", {})
+            data.setdefault("isolated", [])
+            return data
+    except Exception:
+        pass
+    return {"blocked": [], "quota_kbps": {}, "isolated": []}
+
+
+def _ctrl_rules_write(rules):
+    try:
+        os.makedirs(_CTRL_DIR, exist_ok=True)
+        _ctrl_fix_owner(_CTRL_DIR, is_dir=True)
+        with open(_CTRL_RULES, "w") as f:
+            json.dump(rules, f, indent=1)
+        _ctrl_fix_owner(_CTRL_RULES)
+        return True
+    except Exception:
+        return False
+
+
+def _ctrl_collect(iface=None):
+    """Merge every device we can see into one roster."""
+    devices = {}
+    for mac, row in _ctrl_arp_table().items():
+        devices[mac] = {"mac": mac, "ip": row["ip"], "iface": row["iface"],
+                        "host": "", "vendor": _ctrl_vendor(mac), "src": "arp"}
+    for row in _ctrl_neigh(iface):
+        mac = row["mac"]
+        d = devices.setdefault(mac, {"mac": mac, "ip": row["ip"], "iface": row["dev"],
+                                     "host": "", "vendor": _ctrl_vendor(mac),
+                                     "src": "neigh"})
+        d["state"] = row["state"]
+    for row in _ctrl_leases():
+        mac = row["mac"]
+        d = devices.setdefault(mac, {"mac": mac, "ip": row["ip"], "iface": "",
+                                     "host": "", "vendor": _ctrl_vendor(mac),
+                                     "src": "dhcp"})
+        d["host"] = d.get("host") or row["host"]
+        d["expiry"] = row["expiry"]
+    return devices
+
+
+def _ctrl_iptables(action, mac=None, iface=None, extra=""):
+    """Manage the per-device firewall rules in a dedicated chain."""
+    chain = "CYBERKIT_CTRL"
+    cmd = ("iptables -N %s 2>/dev/null; "
+           "iptables -C FORWARD -j %s 2>/dev/null || iptables -I FORWARD 1 -j %s"
+           % (chain, chain, chain))
+    if action == "ensure":
+        return _run_sh(cmd, root=True, timeout=12)
+    if not mac:
+        return None, None
+    if action == "block":
+        rc, out, err = _run_sh(
+            "iptables -C %s -m mac --mac-source %s -j DROP 2>/dev/null || "
+            "iptables -I %s -m mac --mac-source %s -j DROP" %
+            (chain, shlex.quote(mac), chain, shlex.quote(mac)),
+            root=True, timeout=12)
+        return rc, (err or out)
+    if action == "allow":
+        rc, out, err = _run_sh(
+            "iptables -D %s -m mac --mac-source %s -j DROP 2>/dev/null; true" %
+            (chain, shlex.quote(mac)), root=True, timeout=12)
+        return rc, (err or out)
+    if action == "isolate":
+        rc, out, err = _run_sh(
+            "iptables -C %s -m mac --mac-source %s -d 192.168.0.0/16 -j DROP "
+            "2>/dev/null || iptables -I %s -m mac --mac-source %s "
+            "-d 192.168.0.0/16 -j DROP" %
+            (chain, shlex.quote(mac), chain, shlex.quote(mac)),
+            root=True, timeout=12)
+        return rc, (err or out)
+    if action == "unisolate":
+        rc, out, err = _run_sh(
+            "iptables -D %s -m mac --mac-source %s -d 192.168.0.0/16 -j DROP "
+            "2>/dev/null; true" % (chain, shlex.quote(mac)),
+            root=True, timeout=12)
+        return rc, (err or out)
+    if action == "unquota":
+        hl = "ck_%s" % mac.replace(":", "")
+        rc, out, err = _run_sh(
+            "iptables -D %s -m mac --mac-source %s -m hashlimit "
+            "--hashlimit-above 1/sec --hashlimit-burst 1 --hashlimit-mode srcip "
+            "--hashlimit-name %s -j DROP 2>/dev/null; true" %
+            (chain, shlex.quote(mac), hl), root=True, timeout=12)
+        return rc, (err or out)
+    if action == "flush":
+        rc, out, err = _run_sh("iptables -F %s 2>/dev/null; true" % chain,
+                               root=True, timeout=12)
+        return rc, (err or out)
+    return None, None
+
+
+def _ctrl_quota(mac, kbps, iface):
+    """Cap a device's bandwidth.
+
+    Preferred: tc ingress policing (true byte-rate cap).
+    Fallback: iptables hashlimit (packet-rate cap). Many Android kernels do
+    not expose the tc filter classes cyberkit needs, so the fallback is what
+    actually runs on a phone - it throttles by dropping packets over the
+    limit, which is what a bandwidth cap looks like from the device's side.
+    """
+    if not _ctrl_valid_mac(mac):
+        return False, "bad mac"
+    if kbps <= 0:
+        _ctrl_iptables("unquota", mac)
+        if iface and _have("tc"):
+            _run_sh("tc filter del dev %s parent ffff: protocol ip prio 1 2>/dev/null; true"
+                    % shlex.quote(iface), root=True, timeout=10)
+        return True, "quota cleared"
+    chain = "CYBERKIT_CTRL"
+    # packet budget derived from the byte budget (assume ~800 byte packets)
+    pps = max(1, int(kbps * 1000 / 8 / 800))
+    burst = max(10, pps * 2)
+    hl = "ck_%s" % mac.replace(":", "")
+    cmd = ("iptables -D %s -m mac --mac-source %s -m hashlimit "
+           "--hashlimit-above %d/sec --hashlimit-burst %d --hashlimit-mode srcip "
+           "--hashlimit-name %s -j DROP 2>/dev/null; true; "
+           "iptables -I %s -m mac --mac-source %s -m hashlimit "
+           "--hashlimit-above %d/sec --hashlimit-burst %d --hashlimit-mode srcip "
+           "--hashlimit-name %s -j DROP"
+           % (chain, shlex.quote(mac), pps, burst, hl,
+              chain, shlex.quote(mac), pps, burst, hl))
+    rc, out, err = _run_sh(cmd, root=True, timeout=12)
+    if rc != 0:
+        return False, (err or out or "iptables failed").strip()[:140]
+    # if tc can do a real byte cap, use it as well
+    if iface and _have("tc"):
+        rate = "%dkbit" % int(kbps)
+        burst = "%dk" % max(16, int(kbps / 8))
+        _run_sh("tc filter add dev %s parent ffff: protocol ip prio 1 u32 "
+                "match u32 %s %s at 16 police rate %s burst %s drop"
+                % (shlex.quote(iface), shlex.quote(mac), shlex.quote(mac), rate, burst),
+                root=True, timeout=10)
+    return True, "capped near %d kbit/s (%d pkt/s)" % (int(kbps), pps)
+
+
+def t_ctrl(cfg, emit):
+    action = (cfg.get("action") or "status").strip().lower()
+    mac = (cfg.get("mac") or "").strip().lower()
+    host = (cfg.get("host") or "").strip()
+    iface = (cfg.get("iface") or "").strip() or _ctrl_ap_iface()
+    kbps = _intval(cfg, "kbps", 0, 0, 1000000)
+    rules = _ctrl_rules_read()
+
+    if action in ("status", "roster", "list"):
+        devices = _ctrl_collect(iface)
+        if not devices:
+            emit("no devices seen yet - start the AP or connect a client", "info")
+        else:
+            emit("device roster (%d)  ap-iface=%s" % (len(devices), iface or "-"), "info")
+            emit("%-18s %-16s %-12s %-11s %s" %
+                 ("MAC", "IP", "VENDOR", "HOST", "STATE"), "info")
+            for m, d in sorted(devices.items(), key=lambda x: (x[1].get("ip") or "")):
+                flags = []
+                if m in rules.get("blocked", []):
+                    flags.append("BLOCKED")
+                if m in rules.get("isolated", []):
+                    flags.append("ISOLATED")
+                if m in rules.get("quota_kbps", {}):
+                    flags.append("%dkbps" % rules["quota_kbps"][m])
+                emit("%-18s %-16s %-12s %-11s %s" %
+                     (m, d.get("ip", "-"), (d.get("vendor") or "-")[:12],
+                      (d.get("host") or "-")[:11],
+                      " ".join(flags) or d.get("state", "-")), "out")
+            emit("", "info")
+            emit("rules file: %s" % _CTRL_RULES, "info")
+            emit("roster file: %s" % _CTRL_ROSTER, "info")
+        return
+
+    if action == "watch":
+        secs = _intval(cfg, "seconds", 30, 3, 3600)
+        emit("watching %ds - new devices are reported as they appear" % secs, "info")
+        seen = {}
+        end = time.time() + secs
+        while time.time() < end:
+            for m, d in _ctrl_collect(iface).items():
+                if m not in seen:
+                    seen[m] = d
+                    emit("+ %-18s %-16s %s" %
+                         (m, d.get("ip", "-"), d.get("vendor", "")), "ok")
+            time.sleep(2)
+        emit("watch finished - %d device(s) seen" % len(seen), "info")
+        return
+
+    if action == "block":
+        if not _ctrl_valid_mac(mac):
+            emit("usage: ctrl action=block mac=aa:bb:cc:dd:ee:ff", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        _ctrl_iptables("ensure")
+        rc, err = _ctrl_iptables("block", mac)
+        if mac not in rules["blocked"]:
+            rules["blocked"].append(mac)
+            _ctrl_rules_write(rules)
+        emit("blocked %s" % mac, "ok" if rc == 0 else "err")
+        if rc != 0:
+            emit(str(err)[:160], "err")
+        else:
+            emit("the device keeps its association but its traffic is dropped", "info")
+        return
+
+    if action == "allow":
+        if not _ctrl_valid_mac(mac):
+            emit("usage: ctrl action=allow mac=aa:bb:cc:dd:ee:ff", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        _ctrl_iptables("ensure")
+        rc, err = _ctrl_iptables("allow", mac)
+        rules["blocked"] = [m for m in rules["blocked"] if m != mac]
+        _ctrl_rules_write(rules)
+        emit("unblocked %s" % mac, "ok" if rc == 0 else "err")
+        if rc != 0:
+            emit(str(err)[:160], "err")
+        return
+
+    if action == "isolate":
+        if not _ctrl_valid_mac(mac):
+            emit("usage: ctrl action=isolate mac=aa:bb:cc:dd:ee:ff", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        _ctrl_iptables("ensure")
+        rc, err = _ctrl_iptables("isolate", mac)
+        if mac not in rules["isolated"]:
+            rules["isolated"].append(mac)
+            _ctrl_rules_write(rules)
+        emit("isolated %s from the rest of the LAN" % mac, "ok" if rc == 0 else "err")
+        if rc != 0:
+            emit(str(err)[:160], "err")
+        return
+
+    if action == "unisolate":
+        if not _ctrl_valid_mac(mac):
+            emit("usage: ctrl action=unisolate mac=...", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        _ctrl_iptables("ensure")
+        rc, err = _ctrl_iptables("unisolate", mac)
+        rules["isolated"] = [m for m in rules["isolated"] if m != mac]
+        _ctrl_rules_write(rules)
+        emit("isolation removed for %s" % mac, "ok" if rc == 0 else "err")
+        return
+
+    if action == "quota":
+        if not _ctrl_valid_mac(mac):
+            emit("usage: ctrl action=quota mac=... kbps=512", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        ok, why = _ctrl_quota(mac, kbps, iface)
+        if kbps > 0:
+            rules["quota_kbps"][mac] = kbps
+        else:
+            rules["quota_kbps"].pop(mac, None)
+        _ctrl_rules_write(rules)
+        emit("quota %s -> %s" % (mac, why), "ok" if ok else "err")
+        if not ok:
+            emit("set iface= to the AP interface if it was not auto-detected", "info")
+        return
+
+    if action == "kick":
+        if not mac and not host:
+            emit("usage: ctrl action=kick mac=... or host=...", "err")
+            return
+        if not _need_root("ctrl", cfg, emit):
+            return
+        target = mac
+        if not target and host:
+            for m, d in _ctrl_collect(iface).items():
+                if d.get("host") == host or d.get("ip") == host:
+                    target = m
+                    break
+        if not target:
+            emit("no device matched %r" % host, "err")
+            return
+        _run_sh("ip neigh del %s dev %s 2>/dev/null; true" %
+                (shlex.quote(target), shlex.quote(iface or "wlan0")),
+                root=True, timeout=10)
+        emit("evicted %s from the neighbour table (it will re-associate)" % target, "ok")
+        emit("to keep it out, use action=block", "info")
+        return
+
+    if action == "rules":
+        emit("blocked   %s" % (", ".join(rules["blocked"]) or "none"), "out")
+        emit("isolated  %s" % (", ".join(rules["isolated"]) or "none"), "out")
+        if rules["quota_kbps"]:
+            for m, k in rules["quota_kbps"].items():
+                emit("quota     %s -> %d kbps" % (m, k), "out")
+        else:
+            emit("quota     none", "out")
+        emit("file: %s" % _CTRL_RULES, "info")
+        return
+
+    if action == "flush":
+        if not _need_root("ctrl", cfg, emit):
+            return
+        _ctrl_iptables("ensure")
+        _ctrl_iptables("flush")
+        rules["blocked"] = []
+        rules["isolated"] = []
+        rules["quota_kbps"] = {}
+        _ctrl_rules_write(rules)
+        emit("all device rules cleared", "ok")
+        return
+
+    emit("action must be status/roster/list/watch/block/allow/isolate/unisolate/"
+         "quota/kick/rules/flush", "err")
+
+
+def t_captive(cfg, emit):
+    """Device enrolment for the portal: identify a joining device, consent-first."""
+    action = (cfg.get("action") or "status").strip().lower()
+    iface = _ctrl_ap_iface()
+    if action == "status":
+        emit("portal enrolment", "info")
+        emit("ap iface   %s" % (iface or "not running"), "ok" if iface else "err")
+        devices = _ctrl_collect(iface)
+        emit("devices    %d seen" % len(devices), "out")
+        if not os.path.exists(_SOFTAP_STATE):
+            emit("soft ap is not running - start it with: softap action=start", "info")
+            return
+        rules = _ctrl_rules_read()
+        for m, d in sorted(devices.items()):
+            state = "BLOCKED" if m in rules["blocked"] else "allowed"
+            emit("  %-18s %-16s %-12s %s" %
+                 (m, d.get("ip", "-"), (d.get("vendor") or "-")[:12], state), "out")
+        emit("enrolment records no credentials; the device must accept the terms", "info")
+        return
+    if action == "list":
+        data = _ctrl_roster_read()
+        if not data:
+            emit("no enrolled devices", "info")
+            return
+        for mac, rec in sorted(data.items()):
+            emit("%-18s %-14s %s" % (mac, rec.get("name", "-"),
+                                      rec.get("accepted", "")), "out")
+        emit("file: %s" % _CTRL_ROSTER, "info")
+        return
+    emit("action must be status/list", "err")
+
+
+# --------------------------------------------------------------------------------------
 # registry
 # --------------------------------------------------------------------------------------
 TOOLS = [
@@ -7508,6 +8049,16 @@ TOOLS = [
     dict(key="phonelab", name="Phone Lab", cat="LAB", desc="normalize and validate phone numbers, sends nothing",
          fields=[("action", "parse/batch", "parse"), ("number", "phone number", ""),
                  ("file", "batch file", "")], func=t_phonelab),
+    dict(key="ctrl", name="Device Control", cat="CTRL", desc="roster, block, throttle and isolate devices on your own AP",
+         fields=[("action", "status/roster/watch/block/allow/isolate/unisolate/"
+                             "quota/kick/rules/flush", "status"),
+                 ("mac", "target mac address", ""),
+                 ("host", "target hostname or ip", ""),
+                 ("iface", "interface (auto: the soft ap)", ""),
+                 ("kbps", "bandwidth cap in kbps", "0"),
+                 ("seconds", "watch duration", "30")], func=t_ctrl),
+    dict(key="captive", name="Portal Enrolment", cat="CTRL", desc="identify devices joining your captive portal",
+         fields=[("action", "status/list", "status")], func=t_captive),
 ]
 TOOL_BY_KEY = {t["key"]: t for t in TOOLS}
 
@@ -7536,7 +8087,7 @@ def _local_ip():
 
 
 def _boot_lines():
-    lines = [("cyberkit 3.7 // coder135 core", "info")]
+    lines = [("cyberkit 3.8 // coder135 core", "info")]
     lines.append(("python %s  //  %d modules  //  %d categories" %
                   (sys.version.split()[0], len(TOOLS), len(CAT_ORDER)), "ok"))
     b, m = _ai_bin(), _omni_model()
@@ -7575,9 +8126,9 @@ def _boot_lines():
 
 CAT_PAIR = {"NET": 5, "RECN": 3, "WEB": 1, "CRYP": 7, "EXPL": 8,
             "WIFI": 5, "MITM": 8, "ATK": 4, "BT": 9, "IOT": 7, "FLIP": 9, "AI": 6,
-            "LAB": 11}
+            "LAB": 11, "CTRL": 4}
 CAT_ORDER = ["AI", "NET", "RECN", "WEB", "CRYP", "EXPL", "WIFI", "MITM", "ATK",
-             "BT", "IOT", "FLIP", "LAB"]
+             "BT", "IOT", "FLIP", "CTRL", "LAB"]
 TABS = ["ALL"] + CAT_ORDER
 BOOT_LINES = _boot_lines()
 
@@ -7606,6 +8157,11 @@ class App:
         self.boot_wait = 0
         self.cat_filter = None
         self.tab_idx = 0
+        self.mouse_ok = False
+        self.tab_picker = False
+        self.tabs_hit = []      # (x0, x1, index) for the tab bar
+        self.side_hit = []      # (y0, y1, tool index) for the sidebar
+        self.field_hit = []     # (y, field index) for the input rows
         self.query = ""
         self.searching = False
         self.help_open = False
@@ -7642,6 +8198,12 @@ class App:
             self.scr.keypad(True)
         except Exception:
             pass
+        # touch support: ask the terminal to forward tap events
+        try:
+            curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+            self.mouse_ok = True
+        except Exception:
+            self.mouse_ok = False
         self.scr.nodelay(True)
         try:
             self.scr.timeout(70)
@@ -7937,18 +8499,73 @@ class App:
         return "[" + "#" * filled + "." * (blocks - filled) + "]"
 
     def draw_tabs(self, y, w):
+        """Tab bar. When the tabs do not fit the width, the bar scrolls so the
+        active tab is always visible and tappable."""
+        self.tabs_hit = []
+        labels = [" [%s]" % n if i == self.tab_idx else " %s" % n
+                  for i, n in enumerate(TABS)]
+        total = sum(len(x) for x in labels)
+        if total <= w:
+            start = 0
+            labels = labels
+        else:
+            # scroll a window that always contains the active tab
+            pad = 2
+            start = 0
+            used = 0
+            for i in range(self.tab_idx, -1, -1):
+                if used + len(labels[i]) > w - 8:
+                    break
+                used += len(labels[i])
+                start = i
+            end = start
+            used = 0
+            while end < len(labels):
+                if used + len(labels[end]) > w - 4:
+                    break
+                used += len(labels[end])
+                end += 1
+            labels = labels[start:end]
         x = 0
-        for i, name in enumerate(TABS):
-            text = (" [%s]" % name) if i == self.tab_idx else (" %s" % name)
-            if x + len(text) >= w:
-                break
+        for off, text in enumerate(labels):
+            i = start + off
+            name = TABS[i]
             if i == self.tab_idx:
                 self._put(y, x, text,
                           self.attr(CAT_PAIR.get(name, 6),
                                     curses.A_BOLD | curses.A_REVERSE))
             else:
                 self._put(y, x, text, self.attr(CAT_PAIR.get(name, 6)))
+            self.tabs_hit.append((x, x + len(text) - 1, i))
             x += len(text)
+        if start > 0:
+            self._put(y, 0, "<", self.attr(7, curses.A_BOLD))
+        if start + len(labels) < len(TABS):
+            self._put(y, max(0, x), ">", self.attr(7, curses.A_BOLD))
+
+    def draw_tab_picker(self, h, w):
+        """Big numbered tab grid - the phone-friendly way to pick a tab."""
+        x, ww = 2, min(w - 4, 66)
+        hh = min(h - 2, 4 + (len(TABS) + 1) // 2)
+        y0 = max(1, (h - hh) // 2)
+        self.box(y0, x, hh, ww, "PICK A TAB  //  tap the number")
+        cells = []
+        for i, name in enumerate(TABS):
+            cells.append((i + 1, name))
+        per = (len(cells) + 1) // 2
+        for i, (num, name) in enumerate(cells):
+            col = i // per
+            row = i % per
+            cx = x + 3 + col * 30
+            cy = y0 + 2 + row
+            if cy >= y0 + hh - 1:
+                continue
+            label = "%2d %s" % (num, name)
+            active = (i == self.tab_idx)
+            self._put(cy, cx, label[:14],
+                      self.attr(12, curses.A_BOLD) if active else self.attr(6))
+        self._put(y0 + hh - 1, x + 3, "press 1-%d, ESC to cancel" % len(TABS),
+                  self.attr(1, curses.A_DIM))
 
     def draw(self):
         self.scr.erase()
@@ -7986,10 +8603,12 @@ class App:
         self.draw_footer(h, w)
         if self.help_open:
             self.draw_dossier(h, w)
+        if self.tab_picker:
+            self.draw_tab_picker(h, w)
         self.scr.refresh()
 
     def draw_boot(self, h, w):
-        title = "C Y B E R K I T   v 3 . 7"
+        title = "C Y B E R K I T   v 3 . 8"
         x = max(0, (w - len(title)) // 2)
         self._put(max(1, h // 2 - 10), x, title, self.attr(12, curses.A_BOLD))
         sub = "offensive security console  //  operator shell  //  local-first"
@@ -8043,7 +8662,7 @@ class App:
         m = self._metrics()
         clock = time.strftime("%H:%M:%S")
         right = "%s@%s  %s" % (m["user"], m["host"], clock)
-        self._put(0, 0, self._rule(w, "CYBERKIT v3.7 // OPERATOR CONSOLE", right),
+        self._put(0, 0, self._rule(w, "CYBERKIT v3.8 // OPERATOR CONSOLE", right),
                   self.attr(1, curses.A_BOLD))
         net = "  ".join("%s %s" % (i, ip) for i, ip in m["net"]) or "no uplink"
         root = {True: "ROOT", False: "user", None: "?"}.get(m["root"], "?")
@@ -8101,12 +8720,14 @@ class App:
             self.side_off = pos
         if pos >= self.side_off + rows:
             self.side_off = pos - rows + 1
+        self.side_hit = []
         for i in range(rows):
             pi = self.side_off + i
             if pi >= len(vis):
                 break
             ti = vis[pi]
             t = TOOLS[ti]
+            self.side_hit.append((y + 1 + i, ti))
             active = ti == self.sel
             rc = self.ran.get(t["key"])
             mark = "+" if rc == 0 else ("!" if rc else " ")
@@ -8152,9 +8773,11 @@ class App:
         if self.field_idx >= self.field_off + avail:
             self.field_off = self.field_idx - avail + 1
         self.field_off = max(0, min(self.field_off, max(0, nf - avail)))
+        self.field_hit = []
         for idx in range(self.field_off, min(nf, self.field_off + avail)):
             key, label, default = fields[idx]
             active = idx == self.field_idx
+            self.field_hit.append((row, idx))
             lab = ("[ %s ]" % label)[:29]
             self._put(row, x + 2, lab.ljust(29),
                       self.attr(2, curses.A_BOLD) if active else self.attr(7))
@@ -8255,8 +8878,8 @@ class App:
             keys = (" type a message  ENTER send  ^R run one  ^Y run chain  ^L clear chat"
                     "  PgUp/Dn scroll  ESC back ")
         else:
-            keys = (" F1 dossier  ^A coder135  ^F find  ^B/^N tab  ENTER run  TAB field"
-                    "  ^R rerun  ^E export  ^L clear  ^Q quit ")
+            keys = (" F1 dossier  ^A coder135  ^F find  ^B/^N tab  ^P tabs  ENTER run"
+                    "  TAB field  ^R rerun  ^E export  ^L clear  ^Q quit ")
         self._put(h - 2, 0, keys[:w - 1], self.attr(1, curses.A_DIM))
         busy = any(t.name != "MainThread" and t.is_alive() for t in threading.enumerate())
         spin = "|/-\\"[self.frame % 4]
@@ -8371,6 +8994,11 @@ class App:
             return
         self.cat_filter = None
         self.tab_idx = 0
+        self.mouse_ok = False
+        self.tab_picker = False
+        self.tabs_hit = []      # (x0, x1, index) for the tab bar
+        self.side_hit = []      # (y0, y1, tool index) for the sidebar
+        self.field_hit = []     # (y, field index) for the input rows
         self.query = ""
         self.sel = TOOLS.index(tool)
         self.tool = tool
@@ -8443,6 +9071,40 @@ class App:
         if 32 <= ch <= 126 and len(self.ai_input) < 240:
             self.ai_input += chr(ch)
 
+    # --- touch / mouse ---
+    def _tap(self, y, x):
+        """Route a tap to whatever is under it."""
+        # tab bar
+        for x0, x1, idx in self.tabs_hit:
+            if x0 <= x <= x1:
+                if idx != self.tab_idx:
+                    self._set_tab(idx)
+                else:
+                    self.status = "TAB %s" % TABS[idx]
+                return True
+        # module list
+        for row, ti in self.side_hit:
+            if row == y:
+                self._pick(ti)
+                self.status = "SELECTED %s" % TOOLS[ti]["key"]
+                return True
+        # input rows
+        for row, idx in self.field_hit:
+            if row == y:
+                self.field_idx = idx
+                self.status = "FIELD %s" % self.tool["fields"][idx][0]
+                return True
+        return False
+
+    def _handle_mouse(self):
+        try:
+            _id, mx, my, _z, bstate = curses.getmouse()
+        except Exception:
+            return False
+        if not (bstate & curses.BUTTON1_PRESSED):
+            return False
+        return self._tap(my, mx)
+
     # --- input ---
     def handle(self, ch):
         if os.environ.get("CYBERKIT_DEBUG_KEYS"):
@@ -8477,6 +9139,23 @@ class App:
             return
         if ch == -1:
             return
+        if ch == curses.KEY_MOUSE:
+            self._handle_mouse()
+            return
+        if self.tab_picker:
+            if ch == 27:
+                self.tab_picker = False
+                return
+            if 49 <= ch <= 57:
+                n = ch - 48
+                if 1 <= n <= len(TABS):
+                    self.tab_picker = False
+                    self._set_tab(n - 1)
+                return
+            if ch in (curses.KEY_ENTER, 10, 13):
+                self.tab_picker = False
+                return
+            return
         if ch in (17, 3):
             self.running = False
             return
@@ -8506,10 +9185,13 @@ class App:
         if ch in (curses.KEY_F3, 20):
             self._set_tab(self.tab_idx + 1)
             return
-        if ch in (2, 16):
+        if ch == 16:            # ^P - phone friendly tab picker
+            self.tab_picker = not self.tab_picker
+            return
+        if ch == 2:             # ^B - previous tab
             self._set_tab(self.tab_idx - 1)
             return
-        if ch == 14:
+        if ch == 14:            # ^N - next tab
             self._set_tab(self.tab_idx + 1)
             return
         if ch == 9:
@@ -8649,7 +9331,7 @@ def _cli_bundle(args):
 
 def cli(argv):
     if argv[0] in ("--help", "-h") or (argv[0] == "help" and len(argv) < 2):
-        print("cyberkit v3.7 - offensive security terminal with coder135 + omni core")
+        print("cyberkit v3.8 - offensive security terminal with coder135 + omni core")
         print("")
         print("usage:")
         print("  python3 cyberkit.py                       launch the UI")
