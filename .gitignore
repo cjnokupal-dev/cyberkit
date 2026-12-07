@@ -1,0 +1,30 @@
+# byte-compiled / cache
+__pycache__/
+*.py[cod]
+*.so
+
+# local runtime state
+session.jsonl
+*.log
+keys.log
+captured.txt
+export_*.json
+omni_training/
+.omni_core/
+.cyberkit/
+models/
+*.gguf
+
+# backups of older revisions
+*.bak
+*.bak.*
+
+# the self-contained build output (published as a release asset instead)
+cyberkit-standalone.pyz
+*.pyz
+
+# editors
+.vscode/
+.idea/
+*.swp
+.DS_Store
