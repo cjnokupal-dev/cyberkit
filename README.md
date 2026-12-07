@@ -3,9 +3,17 @@
 **A single-file offensive security toolkit with a curses TUI and a local offline AI operator.**
 Runs on a phone (Termux), a laptop, a VPS — pure Python 3 standard library, no pip install.
 
+[![CI](https://github.com/cjnokupal-dev/cyberkit/actions/workflows/ci.yml/badge.svg)](https://github.com/cjnokupal-dev/cyberkit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/cjnokupal-dev/cyberkit)](https://github.com/cjnokupal-dev/cyberkit/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 ```
 python3 cyberkit.py
 ```
+
+> **One file, AI included.** The [v3.7 release](https://github.com/cjnokupal-dev/cyberkit/releases/tag/v3.7)
+> ships `cyberkit-standalone.pyz` — the whole toolkit with the GGUF models embedded.
+> Download it, run it, the assistant works offline. No pip, no model download.
 
 ---
 
@@ -35,6 +43,13 @@ python3 cyberkit.py --list WIFI     # only one tab
 python3 cyberkit.py help softap     # full description, inputs, example
 python3 cyberkit.py portscan host=10.0.0.1 ports=1-1024
 python3 cyberkit.py                 # launch the TUI
+```
+
+Or grab the self-contained build — toolkit + AI models in one file:
+
+```bash
+wget https://github.com/cjnokupal-dev/cyberkit/releases/download/v3.7/cyberkit-standalone.pyz
+python3 cyberkit-standalone.pyz
 ```
 
 ### UI keys
